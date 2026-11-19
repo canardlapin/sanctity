@@ -76,6 +76,24 @@ final class PostgresImportJournal[F[_]: Async] private[postgres](
 
   def get(ctx: AccessContext, id: OperationId): F[Either[Problem, ImportOperation]] = run(owned(ctx, id) *> load(id))
 
+  def find(ctx: AccessContext, dataset: DatasetId, key: IdempotencyKey): F[Either[Problem, Option[ImportOperation]]] = run {
+    for
+      _ <- catalog.authorize(ctx, uuid(dataset), false, Action.Propose)
+      existing <- sql"""SELECT id FROM import_operation WHERE dataset_id=${uuid(dataset)}
+        AND owner=${uuid(ctx.principal)} AND idempotency_key=${key.value}""".query[UUID].option
+      operation <- existing.traverse(id => load(Id[OperationTag](id)))
+    yield operation
+  }
+
+  def awaitingReview(ctx: AccessContext, dataset: DatasetId): F[Either[Problem, Vector[(OperationId, CandidateId)]]] = run {
+    for
+      data <- catalog.authorize(ctx, uuid(dataset), false, Action.Propose)
+      // A candidate accepted by another route moves the head, so its operation no longer matches and is not listed.
+      rows <- sql"""SELECT id,candidate_id FROM import_operation WHERE dataset_id=${uuid(dataset)} AND candidate_id IS NOT NULL
+        AND receipt IS NULL AND base_release IS NOT DISTINCT FROM ${data.head.map(uuid)} ORDER BY id""".query[(UUID, UUID)].to[Vector]
+    yield rows.map((operation, candidate) => Id[OperationTag](operation) -> Id[CandidateTag](candidate))
+  }
+
   def claim(ctx: AccessContext, id: OperationId, seconds: Int): F[Either[Problem, WorkLease]] =
     ids.next[LeaseTag].flatMap { token => run {
       for

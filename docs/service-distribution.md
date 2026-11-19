@@ -289,7 +289,7 @@ shortcuts. PRINCIPAL, CUSTODIAN and DATASET are stable identifiers.
 
 ```text
 bin/sanctity repository create PRINCIPAL CUSTODIAN
-bin/sanctity repository import PRINCIPAL DATASET SOURCE STORAGE KEY
+bin/sanctity repository import PRINCIPAL DATASET SOURCE STORAGE KEY [--add] [--replace PATH]... [--candidate] [--despite-pending]
 bin/sanctity repository export PRINCIPAL DATASET RELEASE STORAGE NEW_DIRECTORY
 bin/sanctity repository rebuild-catalog STORAGE
 bin/sanctity repository issue-credential PRINCIPAL SECONDS LABEL NEW_FILE
@@ -297,6 +297,26 @@ bin/sanctity repository revoke-credential CREDENTIAL_ID
 bin/sanctity recovery capture-policy NEW_FILE
 bin/sanctity recovery reconcile POLICY TRUSTED_DIGEST STORAGE
 ```
+
+`repository import` reads a folder on the server and is the way to bring in a study that is
+larger than a browser upload allows (2 GiB a file, 8 GiB together). Its options:
+
+- `--add` imports the folder against the dataset's current release, for a study that
+  arrives a session at a time. New files are added. A file the release already holds with
+  the same bytes stays as it is. A file whose bytes differ stops the command, which lists
+  such files; name each with `--replace PATH` to replace it. Without `--add` the command
+  imports into a dataset that has no release yet.
+- `--candidate` stops at a candidate for review instead of accepting it. The command prints
+  the candidate's identifier and where to read it. Repeating the same command without
+  `--candidate` accepts that candidate; so does accepting it through the API.
+- `--despite-pending` proceeds although another import's candidate is waiting for review
+  on the same release. Without it the command stops and names that candidate, because
+  accepting one makes the other out of date.
+
+KEY names the import. Repeating a command with its key resumes the same import under its
+original plan and never makes a second release. A run that was interrupted may leave its
+work lease held for up to a minute; the repeat waits for it. When the command will not
+run as asked it says what to change, and exits with an error.
 
 `repository create` is a pre-bootstrap legacy staging command and refuses an initialized
 organization catalog. `recovery capture-policy` and `reconcile` are legacy-only and

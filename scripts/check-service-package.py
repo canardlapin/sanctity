@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -32,6 +33,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifact", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--large-import", type=float, default=0.0, metavar="GIB",
+                        help="Also add a staged study of this many GiB with the packaged command and record wall time and "
+                             "peak memory, then interrupt a second import and resume it. Not run by default: it needs the disk space.")
     args = parser.parse_args()
     artifact = args.artifact.resolve()
     output = args.output.resolve()
@@ -195,7 +199,9 @@ def main():
             principal, custodian = str(uuid.uuid4()), str(uuid.uuid4())
             dataset = json.loads(cli("repository", "create", principal, custodian))["dataset"]
             credential_file = runtime / "credential.json"
-            issuance = cli("repository", "issue-credential", principal, "600", "package-smoke", str(credential_file))
+            # The credential must outlive everything before the HTTP checks, which the large import lengthens.
+            lifetime = "600" if args.large_import <= 0 else "7200"
+            issuance = cli("repository", "issue-credential", principal, lifetime, "package-smoke", str(credential_file))
             credential = json.loads(credential_file.read_text())
             secret = credential["token"]
             check(secret not in issuance and credential_file.stat().st_mode & 0o777 == 0o600,
@@ -223,6 +229,97 @@ def main():
             rebuilt = json.loads(cli("repository", "rebuild-catalog", str(storage)))
             check(rebuilt == {"withoutRecord": 0, "stored": 0}, "an imported release must already have its catalog record")
             checks.append("operator import stores the release's catalog record; the backfill finds nothing to do")
+            # IN4: a second folder is added to the current release and stops at a candidate. The packaged command says
+            # why it will not run, in words, and accepts the candidate when repeated without --candidate.
+            session = runtime / "second session"
+            (session / "sourcedata" / "session-2").mkdir(parents=True)
+            (session / "dataset_description.json").write_bytes(description)
+            (session / "sourcedata" / "session-2" / "notes.txt").write_text("Synthetic second session.\n")
+            first_release = json.loads(imported[imported.index("{"):])["release"]
+
+            def refused(*arguments):
+                attempt = subprocess.run([str(launch), "repository", "import", principal, dataset, *arguments],
+                                         cwd=runtime, env=env, capture_output=True, text=True, timeout=120)
+                check(attempt.returncode != 0, "the import should have been refused: " + " ".join(arguments[2:]))
+                return attempt.stderr
+            check("already has a release" in refused(str(session), str(storage), "package-smoke-plain"), "a plain import onto a release must say to use --add")
+            check("--candidate" in refused(str(session), str(storage), "package-smoke-option", "--publish"), "an unknown import option must list the options")
+            staged = cli("repository", "import", principal, dataset, str(session), str(storage), "package-smoke-add", "--add", "--candidate")
+            staged = json.loads(staged[staged.index("{"):])
+            check(staged["base"] == first_release and "release" not in staged and staged["read"] == "/v1/candidates/" + staged["candidate"],
+                  "an addition stopped for review must name its candidate and base")
+            waiting = refused(str(session), str(storage), "package-smoke-other", "--add", "--candidate")
+            check(staged["candidate"] in waiting and "--despite-pending" in waiting, "a second import must name the candidate that is waiting")
+            added = cli("repository", "import", principal, dataset, str(session), str(storage), "package-smoke-add", "--add")
+            added = json.loads(added[added.index("{"):])
+            check(added["operation"] == staged["operation"] and added["release"] != first_release, "repeating without --candidate must accept that candidate")
+            repeated = cli("repository", "import", principal, dataset, str(session), str(storage), "package-smoke-add", "--add")
+            check(json.loads(repeated[repeated.index("{"):]) == added, "repeating an accepted import must change nothing")
+            checks.append("operator import adds a folder to the current release, stops at a candidate, explains refusals and accepts on repeat")
+            if args.large_import > 0:
+                # IN4: a study larger than a browser upload allows, timed, and an import killed part-way and resumed.
+                def staged_study(name, mebibytes):
+                    folder = runtime / name
+                    (folder / "sourcedata" / name.replace(" ", "-")).mkdir(parents=True)
+                    block, written, index = os.urandom(1024 * 1024), 0, 0
+                    while written < mebibytes:
+                        size = min(512, mebibytes - written)
+                        with (folder / "sourcedata" / name.replace(" ", "-") / f"part-{index:03d}.bin").open("wb") as out:
+                            out.write(f"{name} {index}".encode())      # no two files share their bytes
+                            for _ in range(size):
+                                out.write(block)
+                        written, index = written + size, index + 1
+                    return folder, index
+
+                def tree_rss(root):
+                    rows = [tuple(map(int, line.split())) for line in subprocess.run(["ps", "-axo", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.splitlines()
+                            if len(line.split()) == 3]
+                    children, held = {}, {pid: rss for pid, _, rss in rows}
+                    for pid, parent, _ in rows:
+                        children.setdefault(parent, []).append(pid)
+                    pending, total = [root], 0
+                    while pending:
+                        pid = pending.pop()
+                        total += held.get(pid, 0)
+                        pending += children.get(pid, [])
+                    return total
+
+                def blobs():
+                    return sum(len(files) for _, _, files in os.walk(storage))
+
+                def staged_import(folder, key, *options, kill_after_files=None):
+                    began, before, peak = time.monotonic(), blobs(), 0
+                    process = subprocess.Popen([str(launch), "repository", "import", principal, dataset, str(folder), str(storage), key, *options],
+                                               cwd=runtime, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                    while process.poll() is None:
+                        peak = max(peak, tree_rss(process.pid))
+                        if kill_after_files is not None and blobs() >= before + kill_after_files:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.wait()
+                            return None, time.monotonic() - began, peak
+                        time.sleep(0.2)
+                    out, err = process.communicate()
+                    check(process.returncode == 0, "the staged import failed: " + err[-300:])
+                    return json.loads(out[out.index("{"):]), time.monotonic() - began, peak
+
+                mebibytes = int(args.large_import * 1024)
+                study, files = staged_study("large study", mebibytes)
+                proposed, seconds, peak = staged_import(study, "package-large-add", "--add", "--candidate")
+                check("candidate" in proposed and "release" not in proposed, "the large study must stop at a candidate")
+                accepted, accept_seconds, _ = staged_import(study, "package-large-add", "--add")
+                check(accepted["operation"] == proposed["operation"] and "release" in accepted, "the large study's candidate must be accepted on repeat")
+                # A second study is killed after its second file is stored, then repeated with the same key.
+                second, second_files = staged_study("interrupted study", 2048)
+                killed, _, _ = staged_import(second, "package-interrupted-add", "--add", kill_after_files=2)
+                check(killed is None, "the second import finished before it could be interrupted")
+                resumed, resume_seconds, _ = staged_import(second, "package-interrupted-add", "--add")
+                again, _, _ = staged_import(second, "package-interrupted-add", "--add")
+                check(resumed == again and resumed["release"] != accepted["release"], "the resumed import must make exactly one release")
+                receipt["largeImport"] = {"gibibytes": round(mebibytes / 1024, 2), "files": files, "toCandidateSeconds": round(seconds, 1),
+                                          "acceptSeconds": round(accept_seconds, 1), "peakResidentMiB": round(peak / 1024, 1),
+                                          "interrupted": {"gibibytes": 2.0, "files": second_files, "resumeSeconds": round(resume_seconds, 1)}}
+                checks.append(f"a staged study of {mebibytes / 1024:.1f} GiB reaches a candidate in {seconds:.0f} s at a peak of {peak / 1024:.0f} MiB resident; "
+                              f"an import killed part-way resumes with the same key and makes one release")
             with socket.socket() as port_socket:
                 port_socket.bind(("127.0.0.1", 0))
                 env["SANCTITY_HTTP_PORT"] = str(port_socket.getsockname()[1])

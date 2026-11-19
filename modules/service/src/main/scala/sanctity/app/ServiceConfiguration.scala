@@ -13,6 +13,12 @@ import scala.util.control.NoStackTrace
 private[app] final case class ConfigurationFailure(category: String)
     extends RuntimeException(s"Invalid service configuration: $category") with NoStackTrace
 
+/** A command the operator must change before it can run. The message is shown to them, so it is built only from fixed
+  * wording, counts, identifiers of operations and candidates, and paths relative to the folder or dataset they named.
+  * It never carries configuration values or an exception's cause.
+  */
+private[sanctity] final case class OperatorRefusal(message: String) extends RuntimeException(message) with NoStackTrace
+
 /** Detached-fiber failures bypass run's handler; they need the same diagnostic boundary. */
 trait ProtectedIOApp extends IOApp:
   override protected def reportFailure(error: Throwable): IO[Unit] =
@@ -149,6 +155,7 @@ object ServiceConfiguration:
     case sanctity.application.Failure(p: sanctity.kernel.Problem.PolicyOutcomeUnknown) =>
       IO.consoleForIO.errorln(p.message).as(ExitCode.Error)
     case e: ConfigurationFailure => IO.consoleForIO.errorln(e.getMessage).as(ExitCode.Error)
+    case e: OperatorRefusal => IO.consoleForIO.errorln(e.message).as(ExitCode.Error)
     case _ => IO.consoleForIO.errorln("Sanctity command failed; check protected configuration and service dependencies.")
       .as(ExitCode.Error)
   }
