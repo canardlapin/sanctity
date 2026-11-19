@@ -5,7 +5,8 @@ package sanctity.kernel
   * A record is a projection of the release: the same release always yields the same record, so it can be rebuilt
   * at any time from retained bytes and never changes a release's identity. Fields the descriptor does not give are
   * empty; nothing is inferred. A record may be read by anyone who may read that exact release's metadata, and by
-  * anyone who may discover that exact release (ADR 005). It never names a file or a participant.
+  * anyone who may discover that exact release (ADR 005). It names no participant, and no file other than the one its
+  * description was read from.
   */
 final case class CatalogRecord private (kind: String, title: Option[String], description: Option[String], descriptionFrom: Option[RelPath],
     creators: Vector[String], keywords: Vector[String], dataTypes: Vector[String], license: Option[String], identifiers: Vector[String])

@@ -22,7 +22,8 @@ the kind of information a published dataset shows on its landing page.
 
 ## What discovery still does not show
 
-- File names, paths, sizes, digests or counts.
+- File names, paths, sizes, digests or counts. The record names one file only: the
+  README its description was read from.
 - Participants, sessions or any per-file metadata.
 - Findings, assessments, history or provenance.
 - The dataset's current head, or whether any other release exists.

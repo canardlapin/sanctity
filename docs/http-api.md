@@ -133,6 +133,22 @@ The PostgreSQL adapter rechecks credential liveness inside each authorized trans
 
 File delivery checks current grants and credential state before every 64 KiB chunk. Revocation stops subsequent application chunks; bytes already delivered or buffered in the transport cannot be recalled. Late revocation or integrity failure aborts a download, so clients must require successful transport completion and verify the returned SHA-256 and size. Downloads do not use conditional cache responses.
 
+### The access matrix
+
+What each kind of caller can see through every route that returns data is written down
+as one table, by hand, from the policy: `modules/app/src/test/scala/sanctity/app/AccessMatrix.scala`.
+Its columns are ten standings: no access, may discover, reads metadata, reads content,
+holds one fixed release, project member, steward, expired grant, revoked grant and
+disabled account. Each cell states the outcome and the fields that standing may see.
+Canary words and identifiers sit in what each standing must not learn, and no answer may
+contain one.
+
+The table runs through HTTP against PostgreSQL with an organization
+(`AccessMatrixSuite` in the integration tests) and against the reference catalog for
+the standings and routes it has. A route that returns data and has no row fails the
+build, and so does a new route that is neither in the table nor recorded as a change.
+To add a read route, add its row first.
+
 ### What a release says about itself
 
 `GET /v1/datasets/{dataset}/releases/{release}/catalog` returns the release's descriptive record:
