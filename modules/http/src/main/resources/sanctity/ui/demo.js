@@ -304,6 +304,48 @@
     return clone({ items, total: all.length, next: from + limit < all.length ? btoa(String(from + limit)) : null });
   }
 
+  // ---- finding a study (SEE3 shapes): one entry per study this principal may discover ----
+  // Two studies are only listed: this principal may see that they exist and what they say about themselves, no more.
+  const LISTED = [
+    { dataset: 'a3d9c2e1-6b4f-4a70-9c15-2e8f7b1d6a39', release: null, label: 'Phantom calibration, three sites', title: 'Cross-site phantom calibration',
+      description: 'Monthly phantom scans from three scanners, kept as received. Used to check gradient and coil stability before harmonisation.',
+      creators: ['Imaging core'], kind: 'archive', dataTypes: [], access: 'listed', project: null, lab: null },
+    { dataset: '5c1e8a7d-2f3b-4d96-8a41-9b6d0e3c7f25', release: '9e4b2c7a-1d5f-4b83-a6c0-3f8e1d2b7a64', label: 'Sequence recall, older adults', title: 'Sequence recall in older adults',
+      description: 'Behavioural responses and eye-tracking during recall of learned sequences. Shared for a replication.',
+      creators: ['Synthetic Fixture'], kind: 'bids', dataTypes: ['beh', 'eyetrack'], access: 'listed', project: null, lab: null }];
+  const KINDS = ['anat', 'func', 'dwi', 'fmap', 'perf', 'beh', 'eeg', 'meg', 'ieeg', 'pet', 'micr', 'nirs', 'motion'];
+  function studies() {
+    const texts = releases.get(head).texts, described = parse(texts['dataset_description.json'] || '') || {};
+    const types = KINDS.filter(k => Object.keys(texts).some(p => p.split('/').slice(0, -1).includes(k)));
+    const lab = { id: LAB, name: LABS[0].name };
+    return [{ dataset: DS, release: null, label: placed[PROJECTS[0].id][0].label, title: described.Name || null, description: texts.README || null,
+        creators: described.Authors || [], kind: 'bids', dataTypes: types, access: 'content', project: { id: PROJECTS[0].id, name: PROJECTS[0].name }, lab },
+      ...LISTED,
+      ...placed[PROJECTS[2].id].map(a => ({ dataset: a.id, release: null, label: a.label, title: null, description: null, creators: [], kind: null, dataTypes: [],
+        access: 'metadata', project: { id: PROJECTS[2].id, name: PROJECTS[2].name }, lab }))];
+  }
+  const passage = (text, words) => {
+    const flat = text.replace(/^\s*#+\s*/gm, '').replace(/\s+/g, ' ').trim();
+    if (flat.length <= 240) return flat;
+    const lower = flat.toLowerCase(), hits = words.map(w => lower.indexOf(w)).filter(i => i >= 0);
+    const at = hits.length ? Math.min(...hits) : 0, from = at > 160 ? Math.min(at - 80, flat.length - 240) : 0;
+    return (from ? '… ' : '') + flat.slice(from, from + 240).trim() + (from + 240 < flat.length ? ' …' : '');
+  };
+  // Every word must occur; a title that holds them all comes first; then by title and identifier. Paging as `directory`.
+  function search(q) {
+    const words = [...new Set((q.get('q') || '').trim().toLowerCase().split(/\s+/).filter(Boolean))], limit = +(q.get('limit') || 25);
+    const name = s => (s.title || s.label || '').toLowerCase(), id = s => s.dataset + '/' + (s.release || '');
+    const fields = s => [s.label, s.title, s.description, ...s.creators, ...s.dataTypes].filter(Boolean).map(x => x.toLowerCase());
+    const rank = s => words.every(w => name(s).includes(w)) ? 0 : 1;
+    const all = studies().filter(s => words.every(w => fields(s).some(f => f.includes(w))))
+      .sort((x, y) => rank(x) - rank(y) || name(x).localeCompare(name(y)) || id(x).localeCompare(id(y)));
+    const cursor = q.get('cursor');
+    if (cursor && window.SanctityDemo.directoryChanged) { window.SanctityDemo.directoryChanged = false; return fail(409, 'conflict'); }
+    const from = cursor ? +atob(cursor) : 0;
+    const items = all.slice(from, from + limit).map(({ description, creators, ...s }) => ({ ...s, excerpt: description ? passage(description, words) : null }));
+    return clone({ items, total: all.length, next: from + limit < all.length ? btoa(String(from + limit)) : null });
+  }
+
   function request(method, url, { body, headers, raw }) {
     const [path, qs] = url.split('?');
     const q = new URLSearchParams(qs || '');
@@ -311,7 +353,8 @@
     const b = typeof body === 'string' ? parse(body) : body;
     return later().then(() => {
       if (method === 'GET' && path === '/v1/me') return { principal: window.SanctityDemo.principal };
-      if (window.SanctityDemo.noOrganization && /^\/v1\/(labs|projects|me\/shares)/.test(path)) return fail(409, 'conflict');
+      if (window.SanctityDemo.noOrganization && /^\/v1\/(labs|projects|me\/shares|search)/.test(path)) return fail(409, 'conflict');
+      if (method === 'GET' && path === '/v1/search') return search(q);
       if (method === 'GET' && path === '/v1/labs') return directory(LABS, q, l => l.name, l => l.id);
       if (method === 'GET' && seg[1] === 'labs' && seg.length === 3) { const l = LABS.find(x => x.id === seg[2]); return l ? clone({ ...l, generation: 3, roster: null }) : fail(404, 'not_found'); }
       if (method === 'GET' && path === '/v1/projects') return directory(PROJECTS.filter(p => !q.get('lab') || p.lab === q.get('lab')), q, p => p.name, p => p.id);

@@ -70,7 +70,8 @@ const postV4gAssertions = [
   'candidate-identifiers-folded', 'receipt-restates-change', 'receipt-table-change',
   'tree-folder-findings', 'release-overview', 'release-story', 'relationships-by-subject', 'query-operator-readable', 'release-and-editor-layout',
   'home-lists-directories', 'navigate-by-name', 'project-paging-and-search', 'directory-restart-on-change', 'no-organization-fallback', 'denied-directory-link',
-  'grant-retry-same-key'
+  'grant-retry-same-key',
+  'home-finds-study', 'find-listed-only', 'find-all-and-none', 'find-restart-and-no-organization'
 ];
 const assertionCount = 59 + postV4gAssertions.length;
 const currentAssets = new Set(fs.readdirSync(build));
@@ -99,7 +100,7 @@ const server = createServer((request, response) => {
     expectedFailures.every(name => actualFailures.includes(name)) &&
     extraFailures.every(name => Object.hasOwn(versionSpecificAssertions, name) || postV4gAssertions.includes(name));
   const currentPassed = checks.current.exitCode === 0 && checks.current.assertions.length === assertionCount &&
-    checks.current.assertions.every(a => a.result === 'PASS') && /ui summary: 30\/30 PASS/.test(checks.current.text);
+    checks.current.assertions.every(a => a.result === 'PASS') && /ui summary: 33\/33 PASS/.test(checks.current.text);
   for (const value of Object.values(checks)) delete value.text;
   const browser = await require('./scripts/lib').launch();
   const browserVersion = browser.version();

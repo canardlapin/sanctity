@@ -28,6 +28,10 @@ trait OrganizationService[F[_]]:
   def datasets(ctx: AccessContext, project: ProjectId, query: Directory.Query, cursor: Option[String]): F[Either[Problem, Directory.Page[OrganizationService.DatasetEntry]]]
   /** Shares naming the caller: exact scope and the dataset's label, never a project, head, issuer or other recipient. */
   def shares(ctx: AccessContext, query: Directory.Query, cursor: Option[String]): F[Either[Problem, Directory.Page[OrganizationService.ShareEntry]]]
+  /** Studies the caller may discover whose own description holds every word of the query (SEE3, ADR 005). A private
+    * bundle's record is never searched or shown.
+    */
+  def search(ctx: AccessContext, query: Directory.Query, cursor: Option[String]): F[Either[Problem, Directory.Page[StudySearch.Entry]]]
 
 object OrganizationService:
   /** `roster` is present only for the lab's current administrators. */

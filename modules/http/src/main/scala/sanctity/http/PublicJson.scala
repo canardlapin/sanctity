@@ -187,6 +187,13 @@ private[http] object PublicJson:
     "label" -> opt(e.label)(l => text(l.value)), "linked" -> Json.fromBoolean(e.linked))
   def shareEntry(e: sanctity.application.OrganizationService.ShareEntry): Json = Json.obj("dataset" -> text(e.dataset.render),
     "release" -> opt(e.release)(r => text(r.render)), "label" -> opt(e.label)(l => text(l.value)))
+  /** `release` is set only for a share fixed to that release; the current release of a dataset is never named. */
+  def searchEntry(e: sanctity.application.StudySearch.Entry): Json = Json.obj("dataset" -> text(e.dataset.render),
+    "release" -> opt(e.release)(r => text(r.render)), "label" -> opt(e.label)(l => text(l.value)),
+    "title" -> opt(e.record.flatMap(_.title))(text), "excerpt" -> opt(e.excerpt)(text), "kind" -> opt(e.record.map(_.kind))(text),
+    "dataTypes" -> Json.arr(e.record.toVector.flatMap(_.dataTypes).map(text)*), "access" -> lower(e.access),
+    "project" -> opt(e.project)(p => Json.obj("id" -> text(p.id.render), "name" -> text(p.name.value))),
+    "lab" -> opt(e.lab)(l => Json.obj("id" -> text(l.id.render), "name" -> text(l.name.value))))
   def grant(g: Grant): Json = Json.obj("id" -> text(g.id.render), "dataset" -> text(g.dataset.render),
     "recipient" -> text(g.recipient.render), "release" -> opt(g.release)(r => text(r.render)),
     "actions" -> Json.arr(g.actions.toVector.map(_.toString).sorted.map(text)*))

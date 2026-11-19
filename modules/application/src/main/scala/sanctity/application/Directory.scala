@@ -19,10 +19,12 @@ object Directory:
   val defaultLimit = 25
 
   /** One case folding for search and order, independent of the server's locale and of how a name was composed. */
-  private def fold(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT)
+  private[application] def fold(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC).toLowerCase(Locale.ROOT)
 
   final case class Query(text: Option[String], limit: Int):
     def matches(name: String): Boolean = text.forall(t => fold(name).contains(t))
+    /** The words of the query, already folded. A search over several fields requires each of them. */
+    def terms: Vector[String] = text.toVector.flatMap(_.split("[\\s\\p{Z}]+").toVector).filter(_.nonEmpty).distinct
   object Query:
     def from(text: Option[String], limit: Option[Int]): Either[Problem, Query] =
       val q = text.map(t => fold(t.trim)).filter(_.nonEmpty)
@@ -49,7 +51,33 @@ object Directory:
       name: A => String, id: A => String): Either[Problem, Page[A]] =
     val key = (a: A) => (fold(name(a)), id(a))
     val matching = visible.filter(a => query.matches(name(a))).sortBy(key)
-    val digest = Digest.framed("sanctity.directory-listing.v2", matching.flatMap(a => Vector(name(a), id(a)))).value
+    paged(principal, directory, query, cursor, matching, key,
+      Digest.framed("sanctity.directory-listing.v2", matching.flatMap(a => Vector(name(a), id(a)))).value)
+
+  /** A search over several fields of the rows the caller may see (SEE3). Every word of the query must occur in the
+    * row's name or in one of its other fields. Rows whose name holds every word come first; within each group the
+    * order is by name, then identifier. An empty query lists every row by name.
+    *
+    * The cursor's digest covers each matching row's group, name and identifier in order, so a row that moves between
+    * groups, appears, disappears or is renamed restarts the listing instead of being skipped or returned twice.
+    */
+  def search[A](principal: PrincipalId, directory: String, query: Query, cursor: Option[String], visible: Vector[A])(
+      name: A => String, id: A => String, fields: A => Vector[String]): Either[Problem, Page[A]] =
+    val terms = query.terms
+    val ranked = visible.flatMap { a =>
+      val shown = fold(name(a))
+      val rest = fields(a).map(fold)
+      Option.when(terms.forall(t => shown.contains(t) || rest.exists(_.contains(t))))((if terms.forall(shown.contains) then "0" else "1", a))
+    }
+    // The group is the first character of the first key part, so it decides the order before any name does.
+    val key = (r: (String, A)) => (r._1 + fold(name(r._2)), id(r._2))
+    val matching = ranked.sortBy(key)
+    paged(principal, directory, query, cursor, matching, key,
+      Digest.framed("sanctity.search-listing.v1", matching.flatMap(r => Vector(r._1, name(r._2), id(r._2)))).value)
+      .map(p => Page(p.items.map(_._2), p.total, p.next))
+
+  private def paged[A](principal: PrincipalId, directory: String, query: Query, cursor: Option[String], matching: Vector[A],
+      key: A => (String, String), digest: String): Either[Problem, Page[A]] =
     val scope = Vector(principal.render, directory, query.text.getOrElse(""), query.limit.toString)
     for
       after <- cursor match

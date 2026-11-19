@@ -153,6 +153,8 @@ final class RepositoryHttp[F[_]](
       for { service <- org; project <- id[ProjectTag](p); q <- directoryQuery(req); page <- checked(service.datasets(ctx, project, q._1, q._2)); r <- json(Out.page(page)(Out.datasetEntry)) } yield r
     case GET -> Root / "v1" / "me" / "shares" =>
       for { service <- org; q <- directoryQuery(req); page <- checked(service.shares(ctx, q._1, q._2)); r <- json(Out.page(page)(Out.shareEntry)) } yield r
+    case GET -> Root / "v1" / "search" =>
+      for { service <- org; q <- directoryQuery(req); page <- checked(service.search(ctx, q._1, q._2)); r <- json(Out.page(page)(Out.searchEntry)) } yield r
     case GET -> Root / "v1" / "datasets" / d / "recipients" =>
       for
         search <- lift(recipients.toRight(Problem.NotFound("route","recipients")))

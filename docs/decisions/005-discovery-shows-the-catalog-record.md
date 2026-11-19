@@ -56,7 +56,9 @@ Each of the others still needs `ReadMetadata`, as ADR 002 requires.
   keep anything sensitive out of the README, as they would for a published dataset.
 - An institute catalogue can later be built on this rule: listing a study for every
   signed-in member means letting them discover it.
-- Search (SEE3) may match record text for every release the caller may discover.
+- Search (SEE3) matches the record that describes each study the caller may discover:
+  the current release of a dataset they may discover as a whole, or the one release a
+  fixed share names. It never searches a private bundle's record.
 
 ## Implementation
 

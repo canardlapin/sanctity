@@ -1,13 +1,14 @@
 package sanctity.postgres
 
+import cats.data.NonEmptyList
 import cats.effect.Async
 import cats.syntax.all.*
-import doobie.{ConnectionIO, Fragment}
+import doobie.{ConnectionIO, Fragment, Fragments}
 import doobie.implicits.*
 import doobie.postgres.implicits.*
 import io.circe.{Decoder, Encoder, Json, Printer}
 import io.circe.syntax.*
-import sanctity.application.{OrganizationMigration, OrganizationService, ReferenceOrganizationCatalog}
+import sanctity.application.{OrganizationMigration, OrganizationService, ReferenceOrganizationCatalog, StudySearch}
 import sanctity.kernel.*
 import java.sql.Timestamp
 import java.time.Instant
@@ -96,6 +97,37 @@ final class PostgresOrganizationCatalog[F[_]: Async] private[postgres](db: Postg
           e => e.dataset.render + "/" + e.release.fold("")(_.render))
       yield page
     }
+
+  /** One transaction decides what the caller may discover and reads the records of exactly those releases. */
+  def search(ctx: AccessContext, query: Directory.Query, cursor: Option[String]): F[Either[Problem, Directory.Page[StudySearch.Entry]]] =
+    OperationsSql.run(xa) { for
+      _ <- OperationsSql.active
+      enabled <- OrganizationSql.guard(false)
+      _ <- lift(Either.cond(enabled, (), Problem.Conflict("organization bootstrap required")))
+      _ <- CredentialSql.check(ctx)
+      state <- PolicySql.load
+      now <- OrganizationSql.now
+      admission = OrganizationAuthority.PolicyAdmission(ctx.principal, true, None)
+      found <- lift(StudySearch.targets(state, admission, now))
+      records <- describedReleases(found.flatMap(_.release))
+      page <- lift(StudySearch.page(state, admission, now, found, records, query, cursor))
+    yield page }
+
+  /** The stored catalog record of each given release that has one. A private bundle stays with the person who made
+    * it (ADR 005), so its record is never returned here; a release whose kind cannot be read is left out as well.
+    */
+  private def describedReleases(releases: Vector[ReleaseId]): ConnectionIO[Map[ReleaseId, CatalogRecord]] =
+    releases.distinct.grouped(500).toVector.flatTraverse { group =>
+      NonEmptyList.fromList(group.map(uuid).toList).fold(Vector.empty[(UUID, String, Option[String])].pure[ConnectionIO]) { ids =>
+        (fr"""SELECT rc.release_id, rc.record::text, (c.activity->'value'->'kind')::text FROM release_catalog rc
+          JOIN release r ON r.id=rc.release_id AND r.dataset_id=rc.dataset_id JOIN candidate c ON c.id=r.candidate_id WHERE""" ++
+          Fragments.in(fr"rc.release_id", ids)).query[(UUID, String, Option[String])].to[Vector]
+      }
+    }.flatMap(_.flatTraverse { (id, record, kind) =>
+      kind.flatMap(k => parser.decode[ActivityKind](k).toOption) match
+        case Some(k) if k != ActivityKind.PrivateBundle => lift(JsonCodecs.decode[CatalogRecord](record)).map(r => Vector(Id[ReleaseTag](id) -> r))
+        case _ => Vector.empty[(ReleaseId, CatalogRecord)].pure[ConnectionIO]
+    }).map(_.toMap)
 
   def move(ctx: AccessContext, id: MoveRequestId): F[Either[Problem, OrganizationService.MoveView]] = view(ctx) { (s, state, _, now) =>
     for

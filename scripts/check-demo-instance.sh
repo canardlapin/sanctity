@@ -193,6 +193,42 @@ assert call("/v1/datasets/" + shared["id"], tokens[second["lead"]])[0] == 404
 ok("isolation", f"{first['lead']} and {first['members'][0]} are denied {second['name']}'s dataset, and the reverse; "
    f"{second['lead']} reads only the one shared release")
 
+# (f) Search runs under the serving login and finds a study for exactly those who may discover it.
+def found(person, words):
+    page = read("/v1/search?" + urllib.parse.urlencode({"q": words, "limit": 100}), tokens[person])
+    return {(e["dataset"], e["release"]): e for e in page["items"]}
+for lab, other in ((first, second), (second, first)):
+    for dataset in lab["datasets"]:
+        mine = found(lab["lead"], dataset["label"]).get((dataset["id"], None))
+        assert mine and mine["access"] == "content" and mine["project"]["id"] == lab["project"]["id"], \
+            f"{lab['lead']} did not find {dataset['label']}"
+    private = lab["datasets"][-1]
+    for person in (other["lead"], other["members"][0]):
+        assert not any(d == private["id"] for d, _ in found(person, private["label"])), f"{person} found {private['label']}"
+# The shared release is found as that release alone: no project, and not the dataset as a whole.
+across = found(second["lead"], shared["label"])
+entry = across.get((shared["id"], shared["head"]))
+assert entry and entry["access"] == "content" and entry["project"] is None and entry["title"], "the shared release was not found by its recipient"
+assert (shared["id"], None) not in across, "a fixed share was listed as the whole dataset"
+# Words that occur only in what a study says about itself find it: an archive by its description, a BIDS study by its authors.
+archive = next(d for d in second["datasets"] if "archive-conformance" in d["fixture"])
+hit = found(second["lead"], "fictional lab RECORDS").get((archive["id"], None))
+assert hit and hit["kind"] == "archive" and "Fictional lab records" in (hit["excerpt"] or ""), "the archive was not found by its description"
+assert not any(d == archive["id"] for d, _ in found(first["lead"], "fictional lab records")), "another lab found the archive by its description"
+behavioural = next(d for d in second["datasets"] if "face-behavioural" in d["fixture"])
+hit = found(second["lead"], "wakeman henson").get((behavioural["id"], None))
+assert hit and hit["kind"] == "bids" and hit["title"] == "Face processing MEEG dataset with HED annotation", "the BIDS study was not found by its authors"
+# A reader who is not a steward finds the dataset shared with them and not the lab's closed one.
+for lab in (first, second):
+    reader, opened = lab["members"][0], lab["datasets"][0]
+    mine = found(reader, opened["label"]).get((opened["id"], None))
+    assert mine and mine["access"] == "content", f"{reader} did not find {opened['label']}"
+    closed = lab["datasets"][1]
+    assert not any(d == closed["id"] for d, _ in found(reader, closed["label"])), f"{reader} found {closed['label']}"
+ok("search", f"each lead finds their lab's {len(first['datasets']) + len(second['datasets'])} studies by name, and an archive and a BIDS study "
+   f"by words only in their descriptions; readers find what is shared with them; the other lab finds none of the private ones; "
+   f"{second['lead']} finds the shared release and no more")
+
 # The serving login is not the schema owner: it cannot run operator commands, and PostgreSQL is not published.
 settings = dict(line.split("=", 1) for line in (home / "instance.env").read_text().splitlines())
 

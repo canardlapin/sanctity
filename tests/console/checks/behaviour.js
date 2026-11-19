@@ -749,6 +749,79 @@ const DS = 'b7e3c1d2-5a4f-4e8b-9c21-6f0a3d9e8b14', R3 = '9d4b2e61-7a3c-4f18-a5d9
       const ok = st.keys.length === 3 && !!st.keys[0] && st.keys[0] === st.keys[1] && !!st.keys[2] && st.keys[2] !== st.keys[0] && failed === 0 && retried === 1 && st.rows === 2;
       done(ok, JSON.stringify({ ...st, failed, retried }));
     });
+    // 83–86: finding a study from Home (SEE3). Results come from /v1/search, already limited to what this person may discover.
+    const found = p => p.evaluate(() => [...document.querySelectorAll('.find-row')].map(r => ({ link: r.tagName === 'A', href: r.getAttribute('href'),
+      name: r.querySelector('.find-name')?.textContent, excerpt: r.querySelector('.find-excerpt')?.textContent || null,
+      marks: [...r.querySelectorAll('mark')].map(m => m.textContent.toLowerCase()), chips: [...r.querySelectorAll('.chip')].map(c => c.textContent),
+      where: r.querySelector('.find-where')?.textContent || null, text: r.textContent })));
+    // 83. Keyboard only: words that occur only in a study's description find it from Home; Enter on the result opens the study.
+    await guarded('home-finds-study', async (o, done) => {
+      const [, p] = await o('#/'); await p.waitForSelector('#find-q', { timeout: 5000 });
+      await p.locator('#find-q').focus(); await p.keyboard.type('Synthetic  DEMONSTRATION'); await p.keyboard.press('Enter');
+      await p.waitForSelector('.find-row', { timeout: 5000 });
+      const st = await p.evaluate(() => ({ hash: location.hash, h1: document.querySelector('h1').textContent, focus: document.activeElement.id,
+        value: document.querySelector('#find-q').value, status: document.querySelector('[role=status].small')?.textContent }));
+      const rows = await found(p);
+      await p.locator('a.find-row').first().focus(); await p.keyboard.press('Enter'); await p.waitForSelector('.tree .item', { timeout: 5000 });
+      const opened = await p.evaluate(() => location.hash);
+      const r = rows[0] || {};
+      done(rows.length === 1 && r.link && r.name === 'Episodic sequence memory — MRI pilot' && /Synthetic demonstration data/.test(r.excerpt || '') &&
+        r.marks.join() === 'synthetic,demonstration' && r.chips.includes('Files and metadata') && r.chips.includes('func') &&
+        r.where === 'Memory & Cognition Lab › Episodic sequence memory' && st.focus === 'find-q' && st.value === 'Synthetic  DEMONSTRATION' &&
+        /^#\/find\?q=Synthetic/.test(st.hash) && /1 study matching/.test(st.status || '') && opened.startsWith('#/d/b7e3c1d2'), JSON.stringify({ st, rows, opened }));
+    });
+    // 84. A study the person may only discover is shown with what it says about itself, is not a link, and says how to get access.
+    await guarded('find-listed-only', async (o, done) => {
+      const [, p] = await o('#/find?q=phantom'); await p.waitForSelector('.find-row', { timeout: 5000 });
+      const whole = await found(p);
+      await p.fill('#find-q', 'older adults eye-tracking'); await p.keyboard.press('Enter');
+      await p.waitForFunction(() => /older/.test(location.hash) && document.querySelectorAll('.find-row').length === 1 && /Sequence recall/.test(document.querySelector('.find-name').textContent), null, { timeout: 5000 });
+      const fixed = await found(p);
+      const a = whole[0] || {}, f = fixed[0] || {};
+      done(whole.length === 1 && !a.link && a.name === 'Cross-site phantom calibration' && a.chips.join('|') === 'Archive|Listed only' && a.where === null &&
+        /Ask its steward for access/.test(a.text) && /Listed as Phantom calibration, three sites/.test(a.text) &&
+        !f.link && f.where === 'Shared with you · release 9e4b2c7a only' && f.chips.join('|') === 'beh|eyetrack|Listed only', JSON.stringify({ whole, fixed }));
+    });
+    // 85. An empty search lists every study the person can see, a page at a time; words that match nothing say so and offer the full list.
+    await guarded('find-all-and-none', async (o, done) => {
+      const [, p] = await o('#/'); await p.waitForSelector('#find-q', { timeout: 5000 });
+      await p.locator('[data-fk="find-go"]').focus(); await p.keyboard.press('Enter'); await p.waitForSelector('[data-fk="find-more"]', { timeout: 5000 });
+      const all = await p.evaluate(() => ({ hash: location.hash, h1: document.querySelector('h1').textContent, rows: document.querySelectorAll('.find-row').length,
+        status: document.querySelector('[role=status].small').textContent }));
+      await p.locator('[data-fk="find-more"]').focus(); await p.keyboard.press('Enter'); await p.waitForFunction(() => document.querySelectorAll('.find-row').length === 50, null, { timeout: 5000 });
+      const more = await p.evaluate(() => ({ focus: document.activeElement.querySelector('.find-name')?.textContent, status: document.querySelector('[role=status].small').textContent }));
+      await p.fill('#find-q', 'no such words anywhere'); await p.keyboard.press('Enter'); await p.waitForSelector('[data-fk="find-all"]', { timeout: 5000 });
+      const none = await p.evaluate(() => ({ rows: document.querySelectorAll('.find-row').length, text: document.querySelector('section.card').textContent }));
+      await p.click('[data-fk="find-all"]'); await p.waitForSelector('.find-row', { timeout: 5000 });
+      const back = await p.evaluate(() => location.hash);
+      // On a phone, one long unbroken word wraps wherever it is repeated; with and without results the page keeps its width.
+      const [, phone] = await o('#/find?q=' + 'x'.repeat(200), { width: 390, height: 844 }); await phone.waitForSelector('[data-fk="find-all"]', { timeout: 5000 });
+      const wideNone = await phone.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
+      const [, phone2] = await o('#/find?q=archive', { width: 390, height: 844 }); await phone2.waitForSelector('[data-fk="find-more"]', { timeout: 5000 });
+      const wideSome = await phone2.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
+      done(all.hash === '#/find' && all.h1 === 'Every study you can see' && all.rows === 25 && /Showing 25 of 63 studies you can see/.test(all.status) &&
+        more.focus === 'Archive scan 26' && /Showing 50 of 63/.test(more.status) && none.rows === 0 &&
+        /No study you can see matches “no such words anywhere”/.test(none.text) && /never listed/.test(none.text) && back === '#/find' &&
+        wideNone <= 1 && wideSome <= 1, JSON.stringify({ all, more, none, back, wideNone, wideSome }));
+    });
+    // 86. A list that changed between pages restarts and says so; without an organization there is nothing to search and a way back.
+    await guarded('find-restart-and-no-organization', async (o, done) => {
+      const [, p] = await o('#/find'); await p.waitForSelector('[data-fk="find-more"]', { timeout: 5000 });
+      await p.evaluate(() => { window.SanctityDemo.directoryChanged = true; });
+      await p.click('[data-fk="find-more"]'); await p.waitForSelector('.notice.warn', { timeout: 5000 });
+      const restarted = await p.evaluate(() => ({ notice: document.querySelector('.notice.warn').textContent, rows: document.querySelectorAll('.find-row').length }));
+      // A result whose access has since ended opens the uniform answer and a way back, not an error.
+      await p.locator('a.find-row').first().click(); await p.waitForFunction(() => document.querySelector('h1')?.textContent === 'Nothing here', null, { timeout: 5000 });
+      const ended = await p.evaluate(() => ({ text: document.querySelector('main').textContent, back: !!document.querySelector('main a[href="#/"]') }));
+      await p.evaluate(() => { window.SanctityDemo.noOrganization = true; location.hash = '#/find?q=memory'; });
+      await p.waitForSelector('[data-fk="back-home"]', { timeout: 5000 });
+      const none = await p.evaluate(() => ({ h1: document.querySelector('h1').textContent, text: document.querySelector('main').textContent, form: !!document.querySelector('#find-q') }));
+      await p.click('[data-fk="back-home"]'); await p.waitForSelector('#dataset', { state: 'visible', timeout: 5000 });
+      const home = await p.evaluate(() => !!document.querySelector('#find-q'));
+      done(/changed while you were paging/.test(restarted.notice) && restarted.rows === 25 && /not visible to this credential/.test(ended.text) && ended.back &&
+        none.h1 === 'Nothing to search yet' && /no studies to search/.test(none.text) && !/Try again/.test(none.text) && !none.form && !home,
+        JSON.stringify({ restarted, ended, none, home }));
+    });
   } finally { await b.close(); }
   console.log(`behaviour failures: ${bad}`);
   process.exitCode = bad ? 1 : 0;

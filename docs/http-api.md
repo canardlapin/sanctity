@@ -404,6 +404,38 @@ answered with 409 and the caller restarts from the first page. Search and order 
 letter case and do not depend on the server's locale or on how a name was composed.
 Changes the caller cannot see never invalidate a cursor or alter a page.
 
+### Finding a study
+
+`GET /v1/search?q=WORDS` finds studies by what they say about themselves. It accepts the
+same `limit` and `cursor` as the directories and returns the same page shape.
+
+Each study the caller may discover is one entry:
+
+- A caller who may discover a whole dataset gets one entry for it, described by the
+  catalog record of its current release. The entry does not name that release.
+- A caller who holds only a share fixed to one release gets that release, described by
+  its own record. Words that occur only in another release find nothing.
+
+Every word of `q` must occur in the steward's label or in the record: title, description,
+creators, keywords, data types, licence or identifiers. Entries whose title holds every
+word come first, then by title and identifier. Without `q`, every discoverable study is
+listed by title.
+
+| Field | Meaning |
+| --- | --- |
+| `dataset`, `release` | The study. `release` is set only for a share fixed to it |
+| `label`, `title`, `kind`, `dataTypes` | The steward's label and the record's title, kind and data types |
+| `excerpt` | A short passage of the description around the first word found |
+| `access` | `listed` (the caller may only discover it), `metadata` or `content` |
+| `project`, `lab` | Shown to a caller who may see them and may discover the whole dataset; a fixed share never names a project |
+
+Matching, `total` and the pages are computed only from entries the caller may discover.
+Text in a hidden dataset, a hidden project or another release never changes a result, a
+count or a page boundary. A private bundle's record is never searched or shown. A release
+accepted before records were kept is found by its label until
+`repository rebuild-catalog` has stored its record. If the caller's own listing changes
+between pages, the next page is answered with 409 and the search restarts.
+
 A grant request may also name `Discover` and `ReadEvidence` and carry `expiresAt`
 (RFC 3339, stored at microsecond precision); such shares need an initialized
 organization. Discover is what makes a share appear in `/v1/me/shares`.

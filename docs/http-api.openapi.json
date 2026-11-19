@@ -2434,6 +2434,256 @@
           }
         ]
       }
+    },
+    "/v1/search": {
+      "get": {
+        "operationId": "searchStudies",
+        "summary": "Find studies the caller may discover by words in what they say about themselves",
+        "description": "Every word of q must occur in the study's label or in the catalog record that describes it: the record of a dataset's current release for a caller who may discover the whole dataset, or the record of the one release a fixed share names. Studies whose title holds every word come first, then by title and identifier. Without q every discoverable study is listed. Matching, the total and the pages are computed only from studies the caller may discover. A private bundle's record is never searched or returned. Requires an initialized organization.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The next value of the previous page. It belongs to its caller and query. If the caller's listing changed since the first page the answer is 409 and the search restarts."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of studies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items",
+                    "total",
+                    "next"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "dataset",
+                          "release",
+                          "label",
+                          "title",
+                          "excerpt",
+                          "kind",
+                          "dataTypes",
+                          "access",
+                          "project",
+                          "lab"
+                        ],
+                        "properties": {
+                          "dataset": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "release": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid",
+                            "description": "Set only for a share fixed to that release. The current release of a dataset is never named."
+                          },
+                          "label": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The steward's label for the dataset."
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The title in the describing release's catalog record."
+                          },
+                          "excerpt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "A passage of at most 244 characters from the record's description, around the first query word found in it."
+                          },
+                          "kind": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "bids",
+                              "archive",
+                              null
+                            ]
+                          },
+                          "dataTypes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "access": {
+                            "type": "string",
+                            "enum": [
+                              "listed",
+                              "metadata",
+                              "content"
+                            ],
+                            "description": "listed: the caller may only discover the study. metadata: may also read file-level metadata. content: may also read files."
+                          },
+                          "project": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "The project the dataset is placed in, for a caller who may see that project and may discover the whole dataset."
+                          },
+                          "lab": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "required": [
+                              "id",
+                              "name"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "The lab that owns that project, for a caller who belongs to it."
+                          }
+                        }
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Absent or unauthorized resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Repository operation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Repository or authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

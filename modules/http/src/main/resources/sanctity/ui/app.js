@@ -301,6 +301,132 @@ import { coverageChip, coverageSection } from './coverage.js';
       : h('details', { class: 'card pad disclose' }, h('summary', { fk: 'open-id' }, 'Open a dataset by identifier'), body);
   }
 
+  // ---------- finding a study (SEE3) ----------
+  // One search over what each study says about itself. Results come from the API already limited to what this
+  // person may discover; the page adds nothing to them.
+  const ACCESS = { content: ['Files and metadata', 'chip ok'], metadata: ['Metadata only', 'chip'], listed: ['Listed only', 'chip'] };
+  const searchWords = text => [...new Set(text.toLowerCase().split(/\s+/).filter(Boolean))];
+  // Mark each query word where it occurs. Text nodes only: nothing in a response is ever treated as markup.
+  const marked = (text, words) => {
+    const lower = text.toLowerCase(), out = [];
+    if (!words.length || lower.length !== text.length) return [text];
+    let at = 0;
+    while (at < text.length) {
+      let best = -1, len = 0;
+      for (const w of words) { const i = lower.indexOf(w, at); if (i >= 0 && (best < 0 || i < best || (i === best && w.length > len))) { best = i; len = w.length; } }
+      if (best < 0) break;
+      if (best > at) out.push(text.slice(at, best));
+      out.push(h('mark', {}, text.slice(best, best + len)));
+      at = best + len;
+    }
+    if (at < text.length) out.push(text.slice(at));
+    return out;
+  };
+  function findForm(text) {
+    let input;
+    const submit = ev => {
+      ev.preventDefault();
+      const v = input.value.trim();
+      focusKey = 'find-q';
+      go('#/find' + (v ? '?' + new URLSearchParams({ q: v }) : ''));
+    };
+    return h('form', { class: 'find-form stack s8', role: 'search', onsubmit: submit },
+      h('label', { for: 'find-q' }, 'Find a study'),
+      h('div', { class: 'row nowrap' },
+        input = h('input', { class: 'input grow', id: 'find-q', fk: 'find-q', type: 'search', value: text, maxlength: 200, autocomplete: 'off',
+          placeholder: 'Words from a title or description', 'aria-describedby': 'find-help' }),
+        h('button', { class: 'btn primary', type: 'submit', fk: 'find-go' }, 'Search')),
+      h('p', { class: 'small muted', id: 'find-help' }, 'Looks in the title, description, creators, keywords and data types of every study you can see.'));
+  }
+
+  async function findView(q) {
+    const my = ++generation;
+    const text = (q.get('q') || '').trim().slice(0, 200);
+    const words = searchWords(text);
+    const timer = loadingAfter(my, null, null, 'Searching…');
+    const url = extra => dirUrl('/v1/search', { limit: 25, ...(text ? { q: text } : {}), ...extra });
+    let listing;
+    try { listing = await api('GET', url({})); }
+    catch (e) {
+      clearTimeout(timer);
+      if (my !== generation) return;
+      const none = noOrganization(e);
+      page(null, null, h('div', { class: 'card pad stack measure' },
+        h('h1', { class: 'h2' }, none ? 'Nothing to search yet' : 'Something went wrong'),
+        h('p', { class: 'muted' }, none ? 'This repository has no lab or project directory yet, so there are no studies to search. Open a dataset by its identifier instead.' : explain(e)),
+        h('div', { class: 'row' }, none ? null : h('button', { class: 'btn', type: 'button', fk: 'retry', onclick: () => render() }, 'Try again'),
+          h('a', { class: 'btn ghost', href: '#/', fk: 'back-home' }, 'Back to labs and projects'))));
+      return;
+    }
+    clearTimeout(timer);
+    if (my !== generation) return;
+    let items = listing.items, next = listing.next, total = listing.total;
+    const known = es => learn(Object.fromEntries(es.filter(e => e.label || e.project).map(e => [e.dataset, {
+      ...(e.label ? { label: e.label } : {}),
+      ...(e.project ? { project: e.project.id, projectName: e.project.name, lab: e.lab ? e.lab.id : null, labName: e.lab ? e.lab.name : null } : {}) }])));
+    known(items);
+    let list, more, status;
+    const key = e => 'find:' + e.dataset + '/' + (e.release || '');
+    const row = e => {
+      const name = e.title || datasetName(e.label, e.dataset);
+      const [accessText, accessClass] = ACCESS[e.access] || ACCESS.listed;
+      const where = e.project ? (e.lab ? e.lab.name + ' › ' : '') + e.project.name : e.release ? 'Shared with you · release ' + short(e.release) + ' only' : null;
+      const body = [
+        h('span', { class: 'find-name' }, marked(name, words)),
+        e.title && e.label && e.label !== e.title ? h('span', { class: 'small muted' }, 'Listed as ', marked(e.label, words)) : null,
+        e.excerpt ? h('span', { class: 'find-excerpt' }, marked(e.excerpt, words)) : null,
+        h('span', { class: 'find-meta' },
+          where ? h('span', { class: 'small muted find-where' }, where) : null,
+          e.kind === 'archive' ? h('span', { class: 'chip' }, 'Archive') : null,
+          e.dataTypes.slice(0, 6).map(t => h('span', { class: 'chip' }, marked(t, words))),
+          e.dataTypes.length > 6 ? h('span', { class: 'small muted' }, '+' + (e.dataTypes.length - 6) + ' more') : null,
+          h('span', { class: accessClass }, accessText)),
+        e.access === 'listed' ? h('span', { class: 'small muted' }, 'You can see that this study exists. Ask its steward for access to open it.') : null];
+      return h('li', {}, e.access === 'listed'
+        ? h('div', { class: 'find-row', fk: key(e) }, body)
+        : h('a', { class: 'find-row', href: e.release ? relHash(e.dataset, e.release) : '#/d/' + enc(e.dataset), fk: key(e) }, body, I.chev()));
+    };
+    const counts = () => text ? plural(total, 'study', 'studies') + ' matching “' + text + '”' : plural(total, 'study', 'studies') + ' you can see';
+    const showMore = async () => {
+      more.setAttribute('aria-busy', 'true'); more.disabled = true;
+      try {
+        const p = await api('GET', url({ cursor: next }));
+        if (my !== generation) return;
+        known(p.items);
+        const firstNew = p.items[0];
+        items = items.concat(p.items); next = p.next; total = p.total;
+        list.append(...p.items.map(row));
+        status.textContent = next ? 'Showing ' + items.length + ' of ' + counts() + '.' : counts() + ', all shown.';
+        if (!next) more.remove(); else { more.removeAttribute('aria-busy'); more.disabled = false; }
+        if (firstNew) list.querySelector('[data-fk="' + CSS.escape(key(firstNew)) + '"]')?.focus();
+      } catch (e) {
+        if (my !== generation) return;
+        if (e instanceof ApiError && e.status === 409) { state.notice = 'The studies you can see changed while you were paging. This is the current list.'; return render(); }
+        more.removeAttribute('aria-busy'); more.disabled = false;
+        status.textContent = explain(e);
+      }
+    };
+    const notice = state.notice; state.notice = null;
+    page(null, null, h('div', { class: 'home stack s18' },
+      h('div', { class: 'page-head' }, h('div', { class: 'stack s10' },
+        h('div', { class: 'crumbs' }, homeLink(), I.chev(), h('span', {}, 'Find a study')),
+        h('h1', { class: 'find-echo' }, text ? 'Studies matching “' + text + '”' : 'Every study you can see'))),
+      h('div', { class: 'card pad' }, findForm(text)),
+      notice ? h('p', { class: 'notice warn', role: 'status' }, notice) : null,
+      h('section', { class: 'card pad stack s14', 'aria-labelledby': 'find-results' },
+        h('h2', { id: 'find-results' }, 'Results'),
+        items.length ? list = h('ul', { class: 'find-list' }, items.map(row)) :
+          h('div', { class: 'stack s8' },
+            h('p', { class: 'find-echo' }, text ? 'No study you can see matches “' + text + '”.' : 'There are no studies you can see yet.'),
+            h('p', { class: 'muted small measure' }, text
+              ? 'Every word must appear in the study’s title, description, creators, keywords or data types. Try fewer or different words. A study you have no access to is never listed.'
+              : 'A study appears here once you belong to its project or someone shares it with you.'),
+            text ? h('p', {}, h('a', { href: '#/find', fk: 'find-all' }, 'Show every study you can see')) : null),
+        h('div', { class: 'row between' },
+          status = h('p', { class: 'small muted find-echo', role: 'status' }, items.length ? (next ? 'Showing ' + items.length + ' of ' + counts() + '.' : counts() + '.') : ''),
+          next ? more = h('button', { class: 'btn sm', type: 'button', fk: 'find-more', onclick: showMore }, 'Show more') : null))));
+  }
+
   async function homeView() {
     const my = ++generation;
     const timer = loadingAfter(my, null, null, 'Loading your labs and projects…');
@@ -338,6 +464,7 @@ import { coverageChip, coverageSection } from './coverage.js';
     page(null, null, h('div', { class: 'home stack s18' }, head,
       nothing ? h('div', { class: 'card empty stack' }, h('h2', {}, 'Nothing to show yet'),
         h('p', { class: 'measure' }, 'You are not in any lab or project, and no dataset has been shared with you. Ask a lab administrator or a dataset steward for access. If you already have a dataset identifier, open it below.')) : null,
+      nothing ? null : h('div', { class: 'card pad' }, findForm('')),
       truncated ? h('p', { class: 'notice warn' }, 'Showing the first ' + DIR_PAGE * 5 + ' entries of a long list. Open a lab or project to search it.') : null,
       labs.v.items.map(labCard),
       others.length ? h('section', { class: 'card pad stack s12', 'aria-labelledby': 'lab-other' },
@@ -1846,6 +1973,7 @@ import { coverageChip, coverageSection } from './coverage.js';
     if ((parts[0] === 'l' || parts[0] === 'p') && parts[1] && !UUID.test(parts[1])) { state.notice = null; return directoryFailure(new ApiError(404, 'not_found')); }
     if (parts[0] === 'l' && parts[1]) return labView(parts[1]);
     if (parts[0] === 'p' && parts[1]) return projectView(parts[1], q);
+    if (parts[0] === 'find' && parts.length === 1) return findView(q);
     if (parts[0] !== 'd' || !parts[1]) return homeView();
     const d = parts[1];
     if (!UUID.test(d)) return directoryFailure(new ApiError(404, 'not_found'), null, 'dataset');
