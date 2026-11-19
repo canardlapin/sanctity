@@ -554,6 +554,16 @@ An authenticated mutation may return 404 if its credential is revoked between au
 
 ## Verification and remaining work
 
+`scripts/check-journeys.sh` runs the journey scripts (`scripts/journeys.py`): each journey from the
+[plan](plan.md), end to end, with no person. It starts a clean demo instance (the packaged service
+under its own database login, with a real PostgreSQL), acts through the public API as the named
+people of two labs, and checks every JSON answer against `http-api.openapi.json`. A failure names
+the journey and the step. Share runs in full: a steward shares one release with someone in another
+lab, who finds it, downloads it and verifies every checksum; a later release stays invisible; the
+steward's grant list accounts for the access; revocation stops a download in progress and every later
+read. See runs as far as it is built. A journey whose capabilities are not built is reported as
+pending, with the items it waits for, and never as passed.
+
 `scripts/check-postgres.sh` runs the HTTP tests against disposable PostgreSQL, including a real Ember server/client, correction and retry, exact bytes, fixed-release sharing, frozen selections, invalid requests, stale authenticated contexts, chunk-boundary revocation and recovery credential invalidation. The ordinary suite checks the strict JSON and query grammar.
 
 The current engineering priority is the [scientific core](scientific-core.md). A later identity adapter will need: verified issuer/subject bindings, account lifecycle and membership, authentication assurance and recovery reconciliation. Full-dataset archive delivery, browser sessions, audit/metrics endpoints, deployment TLS/rate limits and large-response pagination are not part of this HTTP profile.

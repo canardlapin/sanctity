@@ -1455,11 +1455,18 @@
         ],
         "responses": {
           "201": {
-            "description": "Curator-only grant; null release explicitly includes future releases",
+            "description": "The grant. A request that names Discover, ReadEvidence or an expiry is answered as a share, with its expiry.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Grant"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Grant"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Share"
+                    }
+                  ]
                 }
               }
             }
@@ -1563,6 +1570,60 @@
                 "$ref": "#/components/schemas/GrantRequest"
               }
             }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listGrants",
+        "summary": "Who holds access to the dataset, for someone who manages its access",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every grant on the dataset with its state. Issuers are never named.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "grants"
+                  ],
+                  "properties": {
+                    "grants": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/GrantView"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           }
         }
       }
@@ -2684,6 +2745,205 @@
           }
         }
       }
+    },
+    "/v1/datasets/{dataset}/access": {
+      "get": {
+        "operationId": "explainAccess",
+        "summary": "Why a person holds or lacks a permission on the dataset or one release",
+        "description": "A person may ask about their own access when they hold the permission. Asking about another person needs the right to manage access.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "principal",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permission",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "Discover",
+                "ReadMetadata",
+                "ReadContent",
+                "ReadEvidence",
+                "Propose",
+                "Accept",
+                "ManageAccess"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The decision and each basis for it, with its expiry. No issuer, project name or unrelated scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessExplanation"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/v1/me/shares": {
+      "get": {
+        "operationId": "listShares",
+        "summary": "Datasets and releases shared with the caller in a way that lets them be discovered",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of shares: the dataset, the exact release (null when the share follows future releases) and the steward's label.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "items",
+                    "total",
+                    "next"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "dataset",
+                          "release",
+                          "label"
+                        ],
+                        "properties": {
+                          "dataset": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "release": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "label": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2914,6 +3174,17 @@
               }
             ],
             "description": "Null for content interpreted before coverage levels were recorded."
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Provenance"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Curation history. Null for a caller who holds the release alone and not the dataset's metadata."
           }
         },
         "required": [
@@ -2927,7 +3198,8 @@
           "acceptedAt",
           "entries",
           "relationships",
-          "levels"
+          "levels",
+          "provenance"
         ]
       },
       "Candidate": {
@@ -3260,12 +3532,19 @@
             "minItems": 1,
             "items": {
               "enum": [
+                "Discover",
                 "ReadMetadata",
                 "ReadContent",
+                "ReadEvidence",
                 "Propose",
                 "Accept"
               ]
             }
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional. Needs an initialized organization."
           }
         },
         "required": [
@@ -3707,6 +3986,35 @@
                     "matchedEntities",
                     "applicable"
                   ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "table-column"
+                    },
+                    "artifact": {
+                      "type": "string"
+                    },
+                    "document": {
+                      "type": "string"
+                    },
+                    "column": {
+                      "type": "string"
+                    },
+                    "rule": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "artifact",
+                    "document",
+                    "column",
+                    "rule"
+                  ]
                 }
               ]
             }
@@ -3737,8 +4045,10 @@
             "type": "integer",
             "enum": [
               1,
-              2
-            ]
+              2,
+              3
+            ],
+            "description": "Identifies the evidence encoding. Version 3 adds table-column evidence."
           }
         },
         "required": [
@@ -4027,6 +4337,355 @@
           "modality",
           "disclosure"
         ]
+      },
+      "Provenance": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "reason",
+          "proposedBy",
+          "proposedAt",
+          "acceptedBy",
+          "changesFromParent"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "What kind of change made the release, such as native-import or metadata-correction."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "proposedBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless the caller may propose or manage access."
+          },
+          "proposedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "acceptedBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null unless the caller may propose or manage access."
+          },
+          "changesFromParent": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "added",
+                  "changed",
+                  "removed"
+                ],
+                "properties": {
+                  "added": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "count",
+                      "paths"
+                    ],
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "changed": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "count",
+                      "paths"
+                    ],
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "removed": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "count",
+                      "paths"
+                    ],
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Share": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "dataset",
+          "recipient",
+          "release",
+          "actions",
+          "expiresAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GrantView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "recipient",
+          "release",
+          "actions",
+          "createdAt",
+          "expiresAt",
+          "effectiveExpiresAt",
+          "basis",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effectiveExpiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The earliest moment the grant stops applying, from its own expiry and its recipient's standing."
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "independent",
+              "derived"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "active, expired, revoked or another state in which the grant no longer applies."
+          }
+        }
+      },
+      "AccessExplanation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "dataset",
+          "release",
+          "permission",
+          "allowed",
+          "bases"
+        ],
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permission": {
+            "type": "string"
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "bases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "id",
+                "expiresAt"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "dataset-stewardship",
+                    "project-role",
+                    "grant"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "expiresAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "role": {
+                  "type": "string"
+                },
+                "release": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "derived": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {

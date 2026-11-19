@@ -99,6 +99,25 @@ jobs:
             target/demo-check.*/institutional-login.txt
             target/demo-check.*/curation.json
           if-no-files-found: error
+  journeys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: sbt/setup-sbt@v1
+      - run: bash scripts/check-journeys.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: journey-evidence
+          path: |
+            target/journeys.*/journeys.json
+            target/journeys.*/service.log
+          if-no-files-found: error
   scientific-core:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
